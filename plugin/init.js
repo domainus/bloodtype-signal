@@ -32,6 +32,8 @@ module.exports = plugin.defineLauncher((ctx) => {
     let activeGameApp = "";
     let heldAlerts = [];
     let linkState = { status: "idle", url: "", png_path: "", error: "" };
+    let activeInboxId = null;
+    let lastInboxPropId = null;
     const threadDetailsCache = new Map();
 
     /* ==================== PREFERENCES ==================== */
@@ -538,11 +540,25 @@ module.exports = plugin.defineLauncher((ctx) => {
                 return true;
             });
 
-            const selectedId =
-                (props && props.selectedThreadId) ||
-                (rows[0] ? rows[0].id : null);
-            if (selectedId && !threadDetailsCache.has(selectedId)) {
-                await loadDetailFor(selectedId);
+            const propId = props && props.selectedThreadId ? props.selectedThreadId : null;
+            if (propId && propId !== lastInboxPropId) {
+                lastInboxPropId = propId;
+                activeInboxId = propId;
+            }
+            const activeExists = activeInboxId && rows.some((r) => r.id === activeInboxId);
+            const selectedId = activeExists ? activeInboxId : rows[0] ? rows[0].id : null;
+            activeInboxId = selectedId;
+
+            // Preload details for the selected thread and top visible threads so arrow navigation stays instant.
+            const toWarm = [];
+            if (selectedId && !threadDetailsCache.has(selectedId)) toWarm.push(selectedId);
+            for (let i = 0; i < Math.min(rows.length, 6); i++) {
+                if (!threadDetailsCache.has(rows[i].id) && toWarm.indexOf(rows[i].id) === -1) {
+                    toWarm.push(rows[i].id);
+                }
+            }
+            if (toWarm.length > 0) {
+                await Promise.all(toWarm.map((id) => loadDetailFor(id)));
             }
 
             const items = rows.map((t) => {
@@ -642,6 +658,8 @@ module.exports = plugin.defineLauncher((ctx) => {
         },
         async onSelectionChange(itemId) {
             if (!itemId) return;
+            activeInboxId = itemId;
+            if (threadDetailsCache.has(itemId)) return;
             await loadDetailFor(itemId);
             return { reload: true };
         },
