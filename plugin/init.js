@@ -633,10 +633,17 @@ module.exports = plugin.defineLauncher((ctx) => {
                 };
             });
 
+            const selectedThread = rows.find((r) => r.id === selectedId) || rows[0] || null;
             return {
                 kind: "list",
                 placeholder: "Filter Signal chats…",
                 selectedItemId: selectedId || undefined,
+                composer: selectedThread
+                    ? {
+                          placeholder: "Message " + selectedThread.name + "… (Tab to reply, Enter to send)",
+                          submitTitle: "Send",
+                      }
+                    : undefined,
                 dropdown: {
                     tooltip: "Filter Chats",
                     storeValue: true,
@@ -662,6 +669,21 @@ module.exports = plugin.defineLauncher((ctx) => {
             if (threadDetailsCache.has(itemId)) return;
             await loadDetailFor(itemId);
             return { reload: true };
+        },
+        async onCompose(text, itemId) {
+            const body = String(text || "").trim();
+            const targetId = itemId || activeInboxId;
+            if (!body || !targetId) return;
+            const thread = cachedThreads.find((t) => t.id === targetId);
+            try {
+                await bridge.request("send", { thread_id: targetId, body });
+                threadDetailsCache.delete(targetId);
+                await Promise.all([refreshThreads(), loadDetailFor(targetId)]);
+                Toast.Show("Sent to " + (thread ? thread.name : "Signal"));
+                return { reload: true };
+            } catch (err) {
+                Toast.Show({ style: "failure", title: "Send failed", message: String(err.message || err) });
+            }
         },
         async onAction(actionId, itemId) {
             if (actionId === "refresh") {
