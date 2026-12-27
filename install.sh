@@ -10,7 +10,8 @@ mkdir -p "${BIN_DIR}"
 echo "Building bloodtype-signal-helper (release)..."
 (cd "${ROOT_DIR}/helper" && cargo build --release)
 
-install -m 0755 "${ROOT_DIR}/helper/target/release/bloodtype-signal-helper" "${HELPER_BIN}"
+install -m 0755 "${ROOT_DIR}/helper/target/release/bloodtype-signal-helper" "${HELPER_BIN}.tmp"
+mv "${HELPER_BIN}.tmp" "${HELPER_BIN}"
 echo "Installed helper to ${HELPER_BIN}"
 
 PLUGIN_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/bloodtype/plugins/signal"

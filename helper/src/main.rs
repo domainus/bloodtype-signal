@@ -381,6 +381,7 @@ async fn run_daemon(
     let meta = Rc::new(RefCell::new(LocalMeta::load(&meta_path)));
     let manager_slot: Rc<RefCell<Option<Manager<SqliteStore, Registered>>>> =
         Rc::new(RefCell::new(None));
+    let link_task: Rc<RefCell<Option<tokio::task::JoinHandle<()>>>> = Rc::new(RefCell::new(None));
 
     if store.is_registered().await {
         match Manager::load_registered(store.clone()).await {
@@ -440,6 +441,7 @@ async fn run_daemon(
             &qr_path,
             &meta,
             &manager_slot,
+            &link_task,
             &emitter,
         )
         .await;
@@ -460,6 +462,7 @@ async fn handle_request(
     qr_path: &Path,
     meta: &Rc<RefCell<LocalMeta>>,
     manager_slot: &Rc<RefCell<Option<Manager<SqliteStore, Registered>>>>,
+    link_task: &Rc<RefCell<Option<tokio::task::JoinHandle<()>>>>,
     emitter: &Rc<Emitter>,
 ) -> Response {
     let id = req.id;
@@ -473,22 +476,69 @@ async fn handle_request(
             if manager_slot.borrow().is_some() {
                 return Response::err(id, "already linked; unlink first to re-link");
             }
-            match run_link(
-                store.clone(),
-                device_name,
-                qr_path.to_path_buf(),
-                false,
-                emitter.clone(),
-            )
-            .await
-            {
-                Ok(mgr) => {
-                    let aci = mgr.registration_data().service_ids.aci.to_string();
-                    spawn_receiver(mgr.clone(), attachments_dir.to_path_buf(), emitter.clone());
-                    *manager_slot.borrow_mut() = Some(mgr);
-                    Response::ok(id, serde_json::json!({ "linked": true, "aci": aci }))
+            // Cancel any previous unfinished link attempt before starting a fresh QR handshake.
+            if let Some(prev) = link_task.borrow_mut().take() {
+                prev.abort();
+            }
+
+            let qr_dir = qr_path.parent().unwrap_or_else(|| Path::new("."));
+            let unique_qr_path = qr_dir.join(format!("link-qr-{}.png", now_millis()));
+            let (tx, rx) = oneshot::channel();
+
+            let store_bg = store.clone();
+            let attachments_bg = attachments_dir.to_path_buf();
+            let manager_slot_bg = manager_slot.clone();
+            let emitter_bg = emitter.clone();
+
+            let handle = tokio::task::spawn_local(async move {
+                match Manager::link_secondary_device(
+                    store_bg,
+                    SignalServers::Production,
+                    device_name,
+                    tx,
+                )
+                .await
+                {
+                    Ok(mgr) => {
+                        let aci = mgr.registration_data().service_ids.aci.to_string();
+                        let _ = mgr.sync_from_storage_service().await;
+                        spawn_receiver(mgr.clone(), attachments_bg, emitter_bg.clone());
+                        *manager_slot_bg.borrow_mut() = Some(mgr);
+                        emitter_bg.event(Event::Linked { aci });
+                    }
+                    Err(err) => {
+                        emitter_bg.event(Event::Error {
+                            message: format!("Signal linking failed: {err}"),
+                        });
+                    }
                 }
-                Err(err) => Response::err(id, err.to_string()),
+            });
+            *link_task.borrow_mut() = Some(handle);
+
+            // Wait only for the provisioning URL (typically <1s), write the QR PNG, and
+            // immediately return so stdin stays responsive while the user scans the QR code.
+            match tokio::time::timeout(std::time::Duration::from_secs(12), rx).await {
+                Ok(Ok(url)) => {
+                    let url_str = url.to_string();
+                    if let Err(err) = qr::write_qr_png(&url_str, &unique_qr_path) {
+                        return Response::err(id, format!("failed to write QR PNG: {err}"));
+                    }
+                    let png_str = unique_qr_path.display().to_string();
+                    emitter.event(Event::Qr {
+                        url: url_str.clone(),
+                        png_path: png_str.clone(),
+                    });
+                    Response::ok(
+                        id,
+                        serde_json::json!({
+                            "status": "qr",
+                            "url": url_str,
+                            "png_path": png_str,
+                        }),
+                    )
+                }
+                Ok(Err(_)) => Response::err(id, "Signal server closed linking session before issuing QR"),
+                Err(_) => Response::err(id, "timed out waiting for Signal linking QR URL"),
             }
         }
         cmd => {

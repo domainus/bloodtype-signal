@@ -23,11 +23,12 @@ pub fn write_qr_png(url: &str, out_path: &Path) -> Result<()> {
     let writer = BufWriter::new(file);
 
     let mut encoder = png::Encoder::new(writer, size as u32, size as u32);
-    encoder.set_color(png::ColorType::Grayscale);
+    encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
     let mut png_writer = encoder.write_header()?;
 
-    let mut pixels = vec![255u8; size * size];
+    // Solid white RGBA canvas with crisp near-black QR modules.
+    let mut pixels = vec![255u8; size * size * 4];
     for my in 0..modules {
         for mx in 0..modules {
             if code[(mx, my)] == Color::Dark {
@@ -36,7 +37,11 @@ pub fn write_qr_png(url: &str, out_path: &Path) -> Result<()> {
                 for dy in 0..scale {
                     let row = (y0 + dy) * size + x0;
                     for dx in 0..scale {
-                        pixels[row + dx] = 16;
+                        let idx = (row + dx) * 4;
+                        pixels[idx] = 16;
+                        pixels[idx + 1] = 16;
+                        pixels[idx + 2] = 16;
+                        pixels[idx + 3] = 255;
                     }
                 }
             }

@@ -911,6 +911,7 @@ module.exports = plugin.defineLauncher((ctx) => {
                         "Press **Refresh Status** after scanning if this screen does not update automatically.",
                     actions: [
                         { id: "retry", title: "Refresh Status", icon: ICON_SYNC },
+                        { id: "start-link", title: "Regenerate QR Code", icon: ICON_QR },
                         { kind: "Copy", title: "Copy Provisioning URI", content: linkState.url },
                     ],
                 };
@@ -932,22 +933,21 @@ module.exports = plugin.defineLauncher((ctx) => {
             if (actionId === "start-link") {
                 linkState = { status: "waiting", url: "", png_path: "", error: "" };
                 const deviceName = String(Preferences.Get("device_name") || "Blood Type (Bazzite)");
-                // Fire linking without blocking on phone scan; wait briefly for QR event.
-                bridge
-                    .request("link", { device_name: deviceName }, 180000)
-                    .then(() => {
-                        linkState = { status: "linked", url: "", png_path: "", error: "" };
-                        Toast.Show("Signal device linked!");
-                        refreshThreads().catch(() => {});
-                    })
-                    .catch((err) => {
-                        linkState = { status: "error", url: "", png_path: "", error: String(err.message || err) };
-                    });
-
-                // Wait up to 4 seconds for the QR event to arrive so one reload shows it immediately.
-                const start = Date.now();
-                while (linkState.status === "waiting" && Date.now() - start < 4000) {
-                    await new Promise((r) => setTimeout(r, 150));
+                try {
+                    const res = await bridge.request("link", { device_name: deviceName }, 15000);
+                    if (res && res.png_path) {
+                        linkState = {
+                            status: "qr",
+                            url: res.url || "",
+                            png_path: res.png_path,
+                            error: "",
+                        };
+                    } else {
+                        linkState = { status: "error", url: "", png_path: "", error: "Helper returned no QR path" };
+                    }
+                } catch (err) {
+                    linkState = { status: "error", url: "", png_path: "", error: String(err.message || err) };
+                    Toast.Show({ style: "failure", title: "QR generation failed", message: linkState.error });
                 }
                 return { reload: true };
             }
