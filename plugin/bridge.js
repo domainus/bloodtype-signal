@@ -10,9 +10,9 @@ function createBridge(ctx, onEvent) {
     const Log = ctx.GetService("Log");
 
     let procId = null;
+    let program = ""; // what `procId` runs
     let starting = null;
     let nextId = 1;
-    let readyInfo = { linked: false, aci: null, db_path: null };
     const pending = new Map();
 
     function helperBin() {
@@ -61,22 +61,12 @@ function createBridge(ctx, onEvent) {
             if (msg.ok) {
                 entry.resolve(msg.result);
             } else {
-                entry.reject(new Error(msg.error || "Signal helper request failed"));
+                entry.reject(new Error(msg.error || "Signal couldn’t do that"));
             }
             return;
         }
 
         if (msg.event) {
-            if (msg.event === "ready") {
-                readyInfo = {
-                    linked: Boolean(msg.linked),
-                    aci: msg.aci || null,
-                    db_path: msg.db_path || null,
-                };
-            } else if (msg.event === "linked") {
-                readyInfo.linked = true;
-                readyInfo.aci = msg.aci || readyInfo.aci;
-            }
             if (typeof onEvent === "function") {
                 try {
                     onEvent(msg);
@@ -101,7 +91,8 @@ function createBridge(ctx, onEvent) {
         } finally {
             if (procId === id) {
                 procId = null;
-                rejectAll("Signal helper exited");
+                rejectAll("Signal stopped unexpectedly");
+                onEvent({ event: "exited" });
             }
         }
     }
@@ -115,6 +106,7 @@ function createBridge(ctx, onEvent) {
             const env = await helperEnv();
             const id = await Process.Open(bin, ["daemon"], { env });
             procId = id;
+            program = bin;
             readLoop(id);
             return id;
         })();
@@ -135,7 +127,7 @@ function createBridge(ctx, onEvent) {
         return new Promise((resolve, reject) => {
             const timer = setTimeout(() => {
                 pending.delete(reqId);
-                reject(new Error("Signal helper timed out on " + cmd));
+                reject(new Error("Signal took too long to answer"));
             }, limit);
 
             pending.set(reqId, { resolve, reject, timer });
@@ -153,7 +145,7 @@ function createBridge(ctx, onEvent) {
         if (!procId) return;
         const id = procId;
         procId = null;
-        rejectAll("Signal helper stopped");
+        rejectAll("Signal was stopped");
         try {
             await Process.Close(id);
         } catch (_) {
@@ -166,7 +158,8 @@ function createBridge(ctx, onEvent) {
         request,
         stop,
         isRunning: () => procId !== null,
-        getReadyInfo: () => readyInfo,
+        /** Whether the settings now name another program than the one running. */
+        isOutdated: () => procId !== null && program !== helperBin(),
     };
 }
 

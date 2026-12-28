@@ -22,9 +22,11 @@ pub enum Command {
     },
     Send {
         thread_id: String,
-        body: String,
         #[serde(default)]
-        attachment: Option<String>,
+        body: String,
+        /// Paths of files to send with the message
+        #[serde(default)]
+        attachments: Vec<String>,
     },
     React {
         thread_id: String,
@@ -36,6 +38,19 @@ pub enum Command {
     },
     MarkRead {
         thread_id: String,
+        /// Read up to this message. Everything received so far when omitted.
+        #[serde(default)]
+        up_to: Option<u64>,
+    },
+    /// Show or replace a chat's desktop notification
+    Notify {
+        thread_id: String,
+        title: String,
+        body: String,
+        #[serde(default)]
+        image: Option<String>,
+        #[serde(default)]
+        silent: bool,
     },
     Search {
         query: String,
@@ -63,7 +78,7 @@ fn default_search_limit() -> usize {
 }
 
 fn default_device_name() -> String {
-    "Blood Type (Bazzite)".to_string()
+    "Blood Type".to_string()
 }
 
 #[derive(Debug, Serialize)]
@@ -112,25 +127,58 @@ pub enum Event {
     Linked {
         aci: String,
     },
+    /// The messages that waited on the server have all arrived.
     SyncComplete,
+    /// The connection to Signal: "online", "offline", or "unlinked" when the
+    /// phone has removed this device.
+    Connection {
+        state: &'static str,
+    },
     Message {
         thread_id: String,
         thread_name: String,
         is_group: bool,
-        sender_id: String,
         sender_name: String,
         from_me: bool,
         timestamp: u64,
         body: String,
-        attachments: Vec<AttachmentDto>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        avatar: Option<String>,
+        /// Already read on another device
+        read: bool,
+        /// Arrived while catching up, not just now
+        backlog: bool,
     },
     Reaction {
         thread_id: String,
         thread_name: String,
+        is_group: bool,
         sender_name: String,
         emoji: String,
-        target_timestamp: u64,
-        remove: bool,
+        /// The message reacted to is ours
+        to_me: bool,
+        backlog: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        avatar: Option<String>,
+    },
+    /// Something already shown in this chat changed: an edit, a deletion, a
+    /// receipt, or a finished download.
+    Changed {
+        thread_id: String,
+    },
+    /// A chat was read, here or on another device.
+    Read {
+        thread_id: String,
+        unread: usize,
+    },
+    NotificationAction {
+        thread_id: String,
+        action: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
+    LinkFailed {
+        message: String,
     },
     Error {
         message: String,
@@ -148,6 +196,7 @@ pub struct StatusDto {
     pub contacts: usize,
     pub groups: usize,
     pub total_unread: usize,
+    pub connection: &'static str,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -159,24 +208,51 @@ pub struct ThreadDto {
     pub phone: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub member_count: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
+    #[serde(flatten)]
+    pub summary: Summary,
+}
+
+/// The newest message of a chat and how many are unread.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Summary {
     pub last_message: String,
+    /// First name of who sent it, in a group. Empty otherwise.
+    pub last_sender: String,
+    pub last_from_me: bool,
     pub last_timestamp: u64,
     pub unread: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AttachmentDto {
-    pub path: String,
+    /// Missing until the file has been downloaded
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
     pub content_type: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_name: Option<String>,
     pub is_image: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ReactionDto {
     pub emoji: String,
     pub count: usize,
+    pub mine: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct QuoteDto {
+    pub sender_name: String,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -185,9 +261,16 @@ pub struct MessageDto {
     pub sender_id: String,
     pub sender_name: String,
     pub from_me: bool,
+    /// What the person wrote. Empty for a photo without a caption.
     pub body: String,
+    /// One line that stands for the message, never empty
+    pub preview: String,
+    pub edited: bool,
+    /// "sent", "delivered" or "read", for our own messages
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub quote: Option<String>,
+    pub status: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quote: Option<QuoteDto>,
     pub attachments: Vec<AttachmentDto>,
     pub reactions: Vec<ReactionDto>,
 }

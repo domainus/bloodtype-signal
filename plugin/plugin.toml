@@ -1,8 +1,8 @@
 id = "signal"
 name = "Signal"
-version = "0.1.0"
+version = "0.2.0"
 contract = "0.4"
-description = "Native Signal companion for Blood Type: quick-send, inbox, unread widget, Plasma tray, Game Mode banners, and @signal AI tools."
+description = "Your Signal chats: read, reply, react and send files, in step with your phone."
 permissions = [
   "process",
   "notifications",

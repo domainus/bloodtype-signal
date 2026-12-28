@@ -28,4 +28,4 @@ else
   echo "Copied plugin to ${PLUGIN_DIR} (run 'bloodtype plugins reload' once Blood Type is running)"
 fi
 
-echo "Done. Open Blood Type and run 'Link Signal Device' to pair with a QR code."
+echo "Done. Open Blood Type and run 'Link Signal' (if this computer isn't linked yet)."
